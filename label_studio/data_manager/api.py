@@ -19,7 +19,7 @@ from data_manager.serializers import (
     ViewSerializer,
 )
 from django.conf import settings
-from django.db.models import Count, Max, Sum
+from django.db.models import Count, Max, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils.decorators import method_decorator
 from django_filters.rest_framework import DjangoFilterBackend
@@ -291,7 +291,15 @@ class ViewAPI(viewsets.ModelViewSet):
 
     def get_queryset(self):
         accessible_ids = accessible_projects(self.request.user).values('id')
-        return View.objects.filter(project_id__in=accessible_ids).order_by('order', 'id')
+        queryset = View.objects.filter(project_id__in=accessible_ids)
+
+        # Tabs are shared inside a project, so without this the Data Manager restores whichever
+        # tab was created first — usually one left behind by another user. Staff keep the full
+        # list to administer tabs of their team.
+        if getattr(settings, 'DM_TABS_PER_USER', False) and not self.request.user.is_staff:
+            queryset = queryset.filter(Q(user=self.request.user) | Q(user__isnull=True))
+
+        return queryset.order_by('order', 'id')
 
 
 def _paginator_with_known_count(paginator_class, count):

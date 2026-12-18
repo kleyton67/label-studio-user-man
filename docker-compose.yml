@@ -1,6 +1,14 @@
 services:
   nginx:
-    build: .
+    build:
+      context: .
+      args:
+        # Baked into label_studio/core/version_.py; without these the UI shows version N/A.
+        COMMIT_VERSION: ${COMMIT_VERSION:-N/A}
+        COMMIT_BRANCH: ${COMMIT_BRANCH:-N/A}
+        COMMIT_SHA: ${COMMIT_SHA:-N/A}
+        COMMIT_DATE: ${COMMIT_DATE:-N/A}
+        COMMIT_MESSAGE: ${COMMIT_MESSAGE:-N/A}
     image: kleyton67/label-studio:${TAG:-latest}
     restart: unless-stopped
     ports:
@@ -10,6 +18,7 @@ services:
       - app
     environment:
       - LABEL_STUDIO_HOST=${LABEL_STUDIO_HOST:-}
+      - DM_TABS_PER_USER=${DM_TABS_PER_USER:-true}
     #   Optional: Set nginx error log level (default: warn)
     #   Use 'warn' or higher to reduce noisy "client closed keepalive connection" messages
     #      - NGINX_ERROR_LOG_LEVEL=warn
@@ -32,7 +41,14 @@ services:
   app:
     stdin_open: true
     tty: true
-    build: .
+    build:
+      context: .
+      args:
+        COMMIT_VERSION: ${COMMIT_VERSION:-N/A}
+        COMMIT_BRANCH: ${COMMIT_BRANCH:-N/A}
+        COMMIT_SHA: ${COMMIT_SHA:-N/A}
+        COMMIT_DATE: ${COMMIT_DATE:-N/A}
+        COMMIT_MESSAGE: ${COMMIT_MESSAGE:-N/A}
     image: kleyton67/label-studio:${TAG:-latest}
     restart: unless-stopped
     expose:
@@ -47,6 +63,7 @@ services:
       - POSTGRE_PORT=5432
       - POSTGRE_HOST=db
       - LABEL_STUDIO_HOST=${LABEL_STUDIO_HOST:-}
+      - DM_TABS_PER_USER=${DM_TABS_PER_USER:-true}
       - JSON_LOG=1
     #      - LOG_LEVEL=DEBUG
     # sudo chown -R :0 ./mydata

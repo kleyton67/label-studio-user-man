@@ -219,6 +219,18 @@ export const TabStore = types
       return self.views[self.views.length - 1];
     },
 
+    /**
+     * First tab owned by the current user. Used to avoid selecting a tab that belongs to
+     * somebody else when the Data Manager opens without an explicit `?tab=`.
+     */
+    get ownView() {
+      const userId = window.APP_SETTINGS?.user?.id;
+
+      if (userId === undefined || userId === null) return undefined;
+
+      return self.views.find((view) => view.user === userId);
+    },
+
     serialize() {
       return self.views.map((v) => v.serialize());
     },
@@ -439,8 +451,32 @@ export const TabStore = types
       // so we need to take in from the list once again
       defaultView = self.views[self.views.length - 1];
       self.selected = defaultView;
+      // The Data Manager created this tab for the current visit; if the user leaves without
+      // touching it, closeSessionTabs() removes it again.
+      defaultView.markSessionDefault();
       getRoot(self).SDK.hasInterface("tabs") && defaultView.reload();
     }),
+
+    /**
+     * Close every tab this visit auto-created and left untouched, so leaving the project does not
+     * keep a throwaway tab behind for the next person. Requests go out with `keepalive`, so they
+     * still reach the server while the page is unloading.
+     * @returns {number} how many tabs were closed
+     */
+    closeSessionTabs() {
+      let closed = 0;
+
+      [...self.views].forEach((view) => {
+        if (!view.closeIfUntouched()) return;
+
+        const index = self.views.indexOf(view);
+
+        if (index >= 0) self.views.splice(index, 1);
+        closed += 1;
+      });
+
+      return closed;
+    },
 
     snapshotFromUrl(viewQueryParam) {
       try {
@@ -775,7 +811,12 @@ export const TabStore = types
 
       self.views.push(...snapshots);
 
-      yield self.setSelected(Number.isNaN(tabId) ? tab : tabId, {
+      // Without an explicit `?tab=`, open a tab of the current user. Tabs are shared inside a
+      // project unless DM_TABS_PER_USER is on, and the first one then belongs to whoever opened
+      // the project first — which is how people ended up on a stranger's tab.
+      const requestedTab = Number.isNaN(tabId) ? tab : tabId;
+
+      yield self.setSelected(requestedTab ?? self.ownView?.id, {
         pushState: tab === undefined,
       });
 
@@ -800,6 +841,15 @@ export const TabStore = types
 
       if (!isNaN(tabKey) && !isNaN(tabId)) {
         const tabData = yield getRoot(self).apiCall("tab", { tabId });
+
+        // A tab the user cannot see (per-user tabs, or one that was closed meanwhile) comes back as
+        // an error payload without an id. Pushing it would break the whole Data Manager, so fall
+        // back to the user's own tabs instead.
+        if (tabData?.error || tabData?.id === undefined || tabData?.id === null) {
+          yield self.setSelected(undefined);
+          return null;
+        }
+
         const { data, ...tabClean } = dataCleanup(tabData, self.columns ?? []);
 
         self.views.push({

@@ -24,6 +24,8 @@ import { clearUnavailableVirtualFilters } from "./unavailable_filters";
 export const Tab = types
   .model("View", {
     id: StringOrNumberID,
+    /** Owner of the tab (`View.user` on the server); null for shared or legacy tabs. */
+    user: types.optional(types.maybeNull(types.number), null),
 
     title: "Tasks",
     oldTitle: types.maybeNull(types.string),
@@ -331,8 +333,37 @@ export const Tab = types
   }))
   .volatile(() => ({
     snapshot: {},
+    /** True for the tab the Data Manager created for the current visit, never for saved tabs. */
+    sessionDefault: false,
+    /** Serialized state right after that tab was created, to detect that the user never touched it. */
+    creationSnapshot: null,
   }))
   .actions((self) => ({
+    /**
+     * Remember the freshly created tab so it can be closed again when the user leaves without
+     * having changed anything (see `closeIfUntouched`).
+     */
+    markSessionDefault() {
+      self.sessionDefault = true;
+      self.creationSnapshot = self.serialize();
+    },
+
+    /**
+     * Delete the session tab when the user leaves it untouched, so a project does not keep the
+     * throwaway tabs of every visit and the next person never lands on them.
+     * @returns {boolean} true when the delete request was sent
+     */
+    closeIfUntouched() {
+      if (self.sessionDefault !== true) return false;
+      if (!self.id || self.virtual === true || self.saved !== true) return false;
+      if (self.isLocked) return false;
+      if (self.creationSnapshot === null || !deepEqual(self.serialize(), self.creationSnapshot)) return false;
+
+      self.root.API?.keepaliveCall?.("deleteTab", { tabID: self.id });
+
+      return true;
+    },
+
     lock() {
       self.locked = true;
     },

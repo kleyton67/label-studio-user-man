@@ -46,10 +46,15 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,id=bun-install-cache-lso,
     bun run build
 
 ################################ Stage: venv-builder (prepare the virtualenv)
-FROM python:${PYTHON_VERSION}-alpine AS venv-builder
+# Debian (glibc) on purpose: `opencv-python-headless` (via label-studio-sdk) publishes no
+# musllinux wheel, so an Alpine base has to compile it from the sdist on every cold cache, and that
+# sdist build breaks whenever scikit-build ships an incompatible release (see 1.0.1 removing
+# `skbuild.cmaker.CMaker`). On glibc the prebuilt wheel is used and libstdc++ is already present.
+FROM python:${PYTHON_VERSION}-slim-trixie AS venv-builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    DEBIAN_FRONTEND=noninteractive \
     UV_CACHE_DIR="/.uv-cache" \
     UV_PROJECT_ENVIRONMENT="/label-studio/.venv" \
     UV_LINK_MODE="copy" \
@@ -57,12 +62,15 @@ ENV PYTHONUNBUFFERED=1 \
     UV_PYTHON_DOWNLOADS=never \
     PATH="/label-studio/.venv/bin:$PATH"
 
-RUN apk add --no-cache \
-    build-base \
+# The official python image already ships the headers of its own interpreter (Python.h), so no
+# python3-dev, which would pull Debian's different Python instead.
+RUN apt-get update && apt-get install --no-install-recommends -y \
+    build-essential \
     git \
-    linux-headers \
-    python3-dev \
-    pcre2-dev
+    pkg-config \
+    libpcre2-dev \
+    zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # Install uv
 COPY --from=uv /uv /usr/local/bin/uv
@@ -77,7 +85,7 @@ COPY pyproject.toml uv.lock README.md ./
 
 ARG INCLUDE_DEV=false
 
-RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-alpine,sharing=locked \
+RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-glibc,sharing=locked \
     if [ "$INCLUDE_DEV" = "true" ]; then \
         uv sync --frozen --no-install-project --group test --extra uwsgi; \
     else \
@@ -92,7 +100,7 @@ COPY --from=frontend-builder /label-studio/label_studio/core/static/js/manifest.
 COPY --from=frontend-builder /label-studio/label_studio/core/static/js/sw.js ./label_studio/core/static/js/sw.js
 COPY --from=frontend-builder /label-studio/label_studio/core/static/js/sw.js.map ./label_studio/core/static/js/sw.js.map
 
-RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-alpine,sharing=locked \
+RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-glibc,sharing=locked \
     if [ "$INCLUDE_DEV" = "true" ]; then \
         uv sync --frozen --group test --extra uwsgi; \
     else \
@@ -103,12 +111,13 @@ RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-alpine,sharing=locked \
 RUN DJANGO_SETTINGS_MODULE=core.settings.label_studio python3 ./label_studio/manage.py collectstatic --no-input
 
 ################################### Stage: prod
-FROM python:${PYTHON_VERSION}-alpine AS production
+FROM python:${PYTHON_VERSION}-slim-trixie AS production
 
 ENV LS_DIR=/label-studio \
     HOME=/label-studio \
     LABEL_STUDIO_BASE_DATA_DIR=/label-studio/data \
     OPT_DIR=/opt/heartex/instance-data/etc \
+    DEBIAN_FRONTEND=noninteractive \
     PATH="/label-studio/.venv/bin:$PATH" \
     DJANGO_SETTINGS_MODULE=core.settings.label_studio \
     PYTHONUNBUFFERED=1 \
@@ -117,12 +126,18 @@ ENV LS_DIR=/label-studio \
 WORKDIR $LS_DIR
 
 # install prerequisites for app
-RUN apk upgrade --no-cache && apk add --no-cache \
-    expat \
-    glib \
+# libstdc++6 and libpcre2 come with the base image / nginx; tzdata keeps cron-style timestamps working
+RUN apt-get update && apt-get install --no-install-recommends -y \
     nginx \
     bash \
-    procps
+    procps \
+    libexpat1 \
+    libglib2.0-0t64 \
+    libpcre2-8-0 \
+    ca-certificates \
+    tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
 
 RUN set -eux; \
     mkdir -p $LS_DIR $LABEL_STUDIO_BASE_DATA_DIR $OPT_DIR && \

@@ -82,6 +82,42 @@ export class APIProxy {
   }
 
   /**
+   * Fire-and-forget request that keeps running while the page is unloading. Used by the tab
+   * cleanup on leave: a regular `apiCall` resolves through the store, which is already gone by
+   * then. The response is not parsed and any failure is swallowed — the tab is retried on the
+   * next visit.
+   *
+   * @param {string} methodName Endpoint name from the API config, e.g. "deleteTab"
+   * @param {Dict} [data] Values for the `:placeholders` of the endpoint path
+   * @returns {Promise<Response|undefined>}
+   */
+  keepaliveCall(methodName, data = {}) {
+    const settings = this.getSettingsByMethodName(methodName) ?? {};
+    const path = typeof settings === "string" ? settings : settings.path;
+
+    if (!path) {
+      console.warn(`Unknown API endpoint "${methodName}"`);
+      return Promise.resolve(undefined);
+    }
+
+    const requestMethod = (settings.method ?? "delete").toUpperCase();
+    const { url } = this.createUrl(
+      path,
+      { ...(data ?? {}), ...(this.sharedParams ?? {}) },
+      undefined,
+      settings.gateway,
+    );
+
+    return fetch(url, {
+      method: requestMethod,
+      keepalive: true,
+      mode: this.requestMode,
+      credentials: this.requestMode === "cors" ? "omit" : "same-origin",
+      headers: Object.assign(this.getDefaultHeaders(requestMethod, url), this.commonHeaders ?? {}),
+    }).catch(() => undefined);
+  }
+
+  /**
    * Check if method exists
    * @param {String} method
    */

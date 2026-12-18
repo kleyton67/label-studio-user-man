@@ -1147,6 +1147,11 @@ QS_ITERATOR_DEFAULT_CHUNK_SIZE = int(get_env('QS_ITERATOR_DEFAULT_CHUNK_SIZE', 1
 # Max number of users to display in the Data Manager in Annotators/Reviewers/Comment Authors, etc
 DM_MAX_USERS_TO_DISPLAY = int(get_env('DM_MAX_USERS_TO_DISPLAY', 10))
 
+# When on, the Data Manager only lists the tabs of the current user (plus unowned legacy tabs),
+# so opening a project never restores a tab somebody else left behind. Staff and superusers keep
+# the full list. Turn off to restore the shared-tab behavior.
+DM_TABS_PER_USER = get_bool_env('DM_TABS_PER_USER', True)
+
 # Base FSM (Finite State Machine) Configuration for Label Studio
 FSM_ENABLED = get_bool_env('FSM_ENABLED', False)
 FSM_CACHE_TTL = 300  # Cache TTL in seconds (5 minutes)

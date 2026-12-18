@@ -616,13 +616,15 @@ class ViewSerializer(serializers.ModelSerializer):
 @extend_schema_field(
     {
         'type': 'array',
-        'title': 'User IDs',
-        'description': 'User IDs who updated this task',
-        'items': {'type': 'object', 'title': 'User IDs'},
+        'title': 'Updated by',
+        'description': 'Who updated this task; each item includes user_id plus minimal profile fields for Data Manager display.',
+        'items': {
+            'type': 'object',
+            'title': 'Updater',
+        },
     }
 )
 class UpdatedByDMFieldSerializer(serializers.SerializerMethodField):
-    # TODO: get_updated_by implementation is weird, but we need to adhere schema to it
     pass
 
 
@@ -752,6 +754,28 @@ class PredictionsDMFieldSerializer(serializers.SerializerMethodField):
     pass
 
 
+def dm_user_profiles(user_ids, context) -> dict[Any, dict[str, Any] | None]:
+    """Minimal profile per user for the Data Manager user chips, memoized per serializer context.
+
+    Every chip has to carry the fields the Data Manager renders. Task rows embed one user node
+    per row, so a chip that only ships an id cannot be resolved as a mobx-state-tree reference
+    ("Cannot resolve a reference to type 'User' with id ... unambigously, there are multiple
+    candidates"), and the global user list is not fetched anymore. Deleted or unknown users map
+    to ``None`` so the caller can fall back to the bare id.
+    """
+    cache = context.setdefault('dm_user_profiles', {}) if isinstance(context, dict) else {}
+    unique_ids = {pk for pk in user_ids if pk is not None}
+    missing = [pk for pk in unique_ids if pk not in cache]
+
+    if missing:
+        found = User.objects.in_bulk(missing, field_name='id')
+        for pk in missing:
+            user_obj = found.get(pk)
+            cache[pk] = CompletedByDMSerializer(user_obj, context=context).data if user_obj else None
+
+    return {pk: cache.get(pk) for pk in user_ids}
+
+
 class DataManagerTaskSerializer(TaskSerializer):
     """Data Manager Task Serializer with FSM state support."""
 
@@ -875,9 +899,13 @@ class DataManagerTaskSerializer(TaskSerializer):
     def get_storage_filename(task) -> str | None:
         return task.get_storage_filename()
 
-    @staticmethod
-    def get_updated_by(obj) -> list[dict[str, int]]:
-        return [{'user_id': obj.updated_by_id}] if obj.updated_by_id else []
+    def get_updated_by(self, obj) -> list[dict[str, Any]]:
+        """The updater chip carries the same minimal profile as the annotator chips."""
+        if not obj.updated_by_id:
+            return []
+
+        profile = dm_user_profiles([obj.updated_by_id], self.context).get(obj.updated_by_id) or {}
+        return [{'user_id': obj.updated_by_id, **profile}]
 
     def get_annotators(self, obj) -> list[dict[str, Any]]:
         if not hasattr(obj, 'annotators'):
@@ -895,24 +923,19 @@ class DataManagerTaskSerializer(TaskSerializer):
             return []
 
         ordered_ids = sorted(annotators)
+        profiles = dm_user_profiles(ordered_ids, self.context)
 
-        users_by_id = User.objects.in_bulk(ordered_ids, field_name='id')
-        out = []
-        for pk in ordered_ids:
-            user_obj = users_by_id.get(pk)
-            if not user_obj:
-                continue
-            user_data = CompletedByDMSerializer(user_obj, context=self.context).data
-            out.append(
-                {
-                    'user_id': pk,
-                    'annotated': True,
-                    'review': None,
-                    'reviewed': False,
-                    **user_data,
-                }
-            )
-        return out
+        return [
+            {
+                'user_id': pk,
+                'annotated': True,
+                'review': None,
+                'reviewed': False,
+                **profiles[pk],
+            }
+            for pk in ordered_ids
+            if profiles.get(pk)
+        ]
 
     def get_annotations_ids(self, task) -> str:
         return self._pretty_results(task, 'annotations_ids', unique=True)

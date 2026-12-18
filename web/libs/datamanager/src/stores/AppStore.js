@@ -154,11 +154,13 @@ export const AppStore = types
     afterCreate() {
       networkActivity?.destroy();
       networkActivity = new ActivityObserver();
+      window.addEventListener("pagehide", self.handlePageLeave);
     },
 
     beforeDestroy() {
       clearTimeout(self._poll);
       window.removeEventListener("popstate", self.handlePopState);
+      window.removeEventListener("pagehide", self.handlePageLeave);
       networkActivity.destroy();
     },
 
@@ -507,6 +509,21 @@ export const AppStore = types
 
     resolveURLParams() {
       window.addEventListener("popstate", self.handlePopState);
+    },
+
+    /**
+     * Leaving the project — logging out, closing the browser, going back to the project list —
+     * closes the tab the Data Manager created for this visit while it was left untouched.
+     */
+    handlePageLeave(event) {
+      // A page that may come back from the browser cache keeps its tab.
+      if (event?.persisted === true) return;
+
+      try {
+        self.viewsStore?.closeSessionTabs?.();
+      } catch {
+        // The store is already being torn down; nothing left to close.
+      }
     },
 
     setLoading(value) {
